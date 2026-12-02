@@ -27,6 +27,7 @@ import { ShapeLibrary } from "./ShapeLibrary";
 import { FileTabs, TabItem } from "./FileTabs";
 import { Canvas } from "./Canvas";
 import { FormatPanel } from "./FormatPanel";
+import { AiAssistantModal } from "./AiAssistantModal";
 import { useAuth } from "@/context/AuthContext";
 import { useToast } from "@/context/ToastContext";
 import {
@@ -44,11 +45,56 @@ import {
   apiFetchProjects,
 } from "@/lib/supabaseClient";
 import { NodeRow } from "@/types/database";
-import { Loader2 } from "lucide-react";
+import { Check, Loader2, RotateCcw, Sparkles, X } from "lucide-react";
 
 interface HistoryEntry {
   shapes: DiagramShape[];
   connectors: DiagramConnector[];
+}
+
+interface AiPreviewState {
+  diagramId: string;
+  prompt: string;
+  diagram: {
+    name: string;
+    type: DiagramType;
+    shapes: DiagramShape[];
+    connectors: DiagramConnector[];
+  };
+}
+
+function computeFittedViewport(shapes: DiagramShape[]): {
+  panX: number;
+  panY: number;
+  zoom: number;
+} {
+  if (shapes.length === 0) {
+    return { panX: 100, panY: 100, zoom: 1 };
+  }
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+
+  for (const s of shapes) {
+    minX = Math.min(minX, s.x);
+    minY = Math.min(minY, s.y);
+    maxX = Math.max(maxX, s.x + s.width);
+    maxY = Math.max(maxY, s.y + s.height);
+  }
+
+  const bboxWidth = maxX - minX;
+  const bboxHeight = maxY - minY;
+  const availableW = 760;
+  const availableH = 540;
+  const scaleW = availableW / (bboxWidth + 120);
+  const scaleH = availableH / (bboxHeight + 120);
+  const targetZoom = Math.min(1.2, Math.max(0.4, Math.min(scaleW, scaleH)));
+  const targetPanX = 400 - (minX + bboxWidth / 2) * targetZoom;
+  const targetPanY = 300 - (minY + bboxHeight / 2) * targetZoom;
+
+  return { panX: targetPanX, panY: targetPanY, zoom: targetZoom };
 }
 
 function buildTreeFromNodes(
@@ -157,6 +203,14 @@ export function Editor() {
   // Auto-Save Status
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("saved");
   const saveTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+
+  // AI Assistant & Canvas Preview State
+  const [isAiModalOpen, setIsAiModalOpen] = useState(false);
+  const [isAiGenerating, setIsAiGenerating] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [aiPreview, setAiPreview] = useState<AiPreviewState | null>(null);
+  const prePreviewViewportRef = useRef<{ panX: number; panY: number; zoom: number } | null>(null);
+  const aiGeneratingRef = useRef(false);
 
   // Protect route: Logged-out users see only auth screen
   useEffect(() => {
@@ -345,6 +399,15 @@ export function Editor() {
       }
     );
   }, [diagrams, activeTabId, openTabs]);
+
+  const activeAiPreview = useMemo(() => {
+    return aiPreview && aiPreview.diagramId === activeTabId ? aiPreview : null;
+  }, [aiPreview, activeTabId]);
+
+  const displayedShapes = activeAiPreview ? activeAiPreview.diagram.shapes : activeDiagram.shapes;
+  const displayedConnectors = activeAiPreview
+    ? activeAiPreview.diagram.connectors
+    : activeDiagram.connectors;
 
   // Debounced Auto-Save to Supabase after 1.5 seconds of inactivity
   const triggerAutoSave = useCallback(
@@ -800,6 +863,10 @@ export function Editor() {
   // Add shape from library center click
   const handleAddShapeAtCenter = useCallback(
     (shapeType: string) => {
+      if (aiPreview && aiPreview.diagramId === activeTabId) {
+        toast.info("Accept or discard the AI preview first");
+        return;
+      }
       const centerX = (600 - activeDiagram.viewport.panX) / activeDiagram.viewport.zoom;
       const centerY = (400 - activeDiagram.viewport.panY) / activeDiagram.viewport.zoom;
       const newShape = createShape(shapeType, { x: centerX, y: centerY });
@@ -817,12 +884,16 @@ export function Editor() {
       setSelectedConnectorId(null);
       triggerAutoSave(updatedDiagram);
     },
-    [activeDiagram, activeTabId, createShape, pushHistory, triggerAutoSave]
+    [activeDiagram, activeTabId, aiPreview, createShape, pushHistory, toast, triggerAutoSave]
   );
 
   // Add shape from drop
   const handleAddShapeFromDrop = useCallback(
     (shapeType: string, point: Point) => {
+      if (aiPreview && aiPreview.diagramId === activeTabId) {
+        toast.info("Accept or discard the AI preview first");
+        return;
+      }
       const newShape = createShape(shapeType, point);
       pushHistory(activeTabId, activeDiagram.shapes, activeDiagram.connectors);
       const updatedDiagram: DiagramData = {
@@ -837,7 +908,7 @@ export function Editor() {
       setSelectedConnectorId(null);
       triggerAutoSave(updatedDiagram);
     },
-    [activeDiagram, activeTabId, createShape, pushHistory, triggerAutoSave]
+    [activeDiagram, activeTabId, aiPreview, createShape, pushHistory, toast, triggerAutoSave]
   );
 
   // Delete Selected
@@ -1084,40 +1155,130 @@ export function Editor() {
     [selectedShapeIds, activeDiagram, handleUpdateShapes, pushHistory, activeTabId]
   );
 
+  // AI Assistant Handlers
+  const handleOpenAiAssistant = useCallback(() => {
+    setAiError(null);
+    setIsAiModalOpen(true);
+  }, []);
+
+  const handleGenerateAiDiagram = useCallback(
+    async (prompt: string) => {
+      if (aiGeneratingRef.current) return;
+      aiGeneratingRef.current = true;
+      setIsAiGenerating(true);
+      setAiError(null);
+
+      try {
+        const response = await fetch("/api/ai/generate-diagram", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ prompt }),
+        });
+
+        const payload = (await response.json().catch(() => null)) as {
+          diagram?: AiPreviewState["diagram"];
+          message?: unknown;
+        } | null;
+
+        if (!response.ok || !payload?.diagram) {
+          const message =
+            typeof payload?.message === "string"
+              ? payload.message
+              : "Failed to generate diagram. Please try again.";
+          setAiError(message);
+          return;
+        }
+
+        if (!prePreviewViewportRef.current) {
+          prePreviewViewportRef.current = { ...activeDiagram.viewport };
+        }
+
+        setAiPreview({
+          diagramId: activeTabId,
+          prompt,
+          diagram: payload.diagram,
+        });
+        setIsAiModalOpen(false);
+        setSelectedShapeIds([]);
+        setSelectedConnectorId(null);
+        handleUpdateViewport(computeFittedViewport(payload.diagram.shapes));
+      } catch {
+        setAiError("Network error while generating diagram. Please try again.");
+      } finally {
+        aiGeneratingRef.current = false;
+        setIsAiGenerating(false);
+      }
+    },
+    [activeDiagram.viewport, activeTabId, handleUpdateViewport]
+  );
+
+  const handleAcceptAiPreview = useCallback(() => {
+    if (!activeAiPreview) return;
+
+    const stamp = Date.now();
+    const idMap = new Map<string, string>();
+    const acceptedShapes: DiagramShape[] = activeAiPreview.diagram.shapes.map((shape, idx) => {
+      const newId = `shape_ai_${stamp}_${idx}`;
+      idMap.set(shape.id, newId);
+      return {
+        ...JSON.parse(JSON.stringify(shape)),
+        id: newId,
+        zIndex: idx + 1,
+      };
+    });
+
+    const acceptedConnectors: DiagramConnector[] = activeAiPreview.diagram.connectors.map(
+      (conn, idx) => ({
+        ...JSON.parse(JSON.stringify(conn)),
+        id: `conn_ai_${stamp}_${idx}`,
+        from: {
+          ...conn.from,
+          shapeId: idMap.get(conn.from.shapeId) || conn.from.shapeId,
+        },
+        to: {
+          ...conn.to,
+          shapeId: idMap.get(conn.to.shapeId) || conn.to.shapeId,
+        },
+      })
+    );
+
+    pushHistory(activeTabId, activeDiagram.shapes, activeDiagram.connectors);
+
+    const updatedDiagram: DiagramData = {
+      ...activeDiagram,
+      shapes: acceptedShapes,
+      connectors: acceptedConnectors,
+    };
+
+    setDiagrams((prev) => ({
+      ...prev,
+      [activeTabId]: updatedDiagram,
+    }));
+    setAiPreview(null);
+    prePreviewViewportRef.current = null;
+    setSelectedShapeIds([]);
+    setSelectedConnectorId(null);
+    triggerAutoSave(updatedDiagram);
+    toast.success("AI diagram applied to canvas");
+  }, [activeAiPreview, activeDiagram, activeTabId, pushHistory, toast, triggerAutoSave]);
+
+  const handleDiscardAiPreview = useCallback(() => {
+    setAiPreview(null);
+    if (prePreviewViewportRef.current) {
+      handleUpdateViewport(prePreviewViewportRef.current);
+      prePreviewViewportRef.current = null;
+    }
+  }, [handleUpdateViewport]);
+
+  const handleRegenerateAiPreview = useCallback(() => {
+    setAiError(null);
+    setIsAiModalOpen(true);
+  }, []);
+
   // Fit To Screen
   const handleFitToScreen = useCallback(() => {
-    if (activeDiagram.shapes.length === 0) {
-      handleUpdateViewport({ panX: 100, panY: 100, zoom: 1 });
-      return;
-    }
-
-    let minX = Infinity;
-    let minY = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
-
-    for (const s of activeDiagram.shapes) {
-      minX = Math.min(minX, s.x);
-      minY = Math.min(minY, s.y);
-      maxX = Math.max(maxX, s.x + s.width);
-      maxY = Math.max(maxY, s.y + s.height);
-    }
-
-    const bboxWidth = maxX - minX;
-    const bboxHeight = maxY - minY;
-
-    const availableW = 760;
-    const availableH = 540;
-
-    const scaleW = availableW / (bboxWidth + 120);
-    const scaleH = availableH / (bboxHeight + 120);
-    const targetZoom = Math.min(1.2, Math.max(0.4, Math.min(scaleW, scaleH)));
-
-    const targetPanX = 400 - (minX + bboxWidth / 2) * targetZoom;
-    const targetPanY = 300 - (minY + bboxHeight / 2) * targetZoom;
-
-    handleUpdateViewport({ panX: targetPanX, panY: targetPanY, zoom: targetZoom });
-  }, [activeDiagram, handleUpdateViewport]);
+    handleUpdateViewport(computeFittedViewport(displayedShapes));
+  }, [displayedShapes, handleUpdateViewport]);
 
   // Open file in Tab
   const handleOpenFile = useCallback(
@@ -1465,6 +1626,8 @@ export function Editor() {
         }
         onFitToScreen={handleFitToScreen}
         saveStatus={saveStatus}
+        onOpenAiAssistant={handleOpenAiAssistant}
+        isPreviewMode={Boolean(activeAiPreview)}
       />
 
       {/* 2. Workspace Body: Explorer | Shape Library | Canvas | Format Panel */}
@@ -1512,9 +1675,53 @@ export function Editor() {
               </div>
             ) : null}
 
+            {activeAiPreview && (
+              <>
+                <div className="pointer-events-none absolute inset-0 z-20 ring-2 ring-inset ring-indigo-500/60" />
+                <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 flex flex-wrap items-center gap-3 rounded-xl border border-indigo-200 bg-white/95 backdrop-blur-xs px-3.5 py-2 shadow-lg">
+                  <div className="flex items-center gap-2">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 border border-indigo-200">
+                      <Sparkles className="w-3 h-3" />
+                      <span>AI Preview Draft</span>
+                    </span>
+                    <span className="text-xs text-slate-600">
+                      Not saved yet · {displayedShapes.length} shapes, {displayedConnectors.length} connectors
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={handleAcceptAiPreview}
+                      className="inline-flex items-center gap-1 rounded-md bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-indigo-700 transition-colors shadow-2xs"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      <span>Accept &amp; Apply</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleRegenerateAiPreview}
+                      className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Regenerate</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDiscardAiPreview}
+                      className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-white px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50 transition-colors"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                      <span>Discard</span>
+                    </button>
+                  </div>
+                </div>
+              </>
+            )}
+
             <Canvas
-              shapes={activeDiagram.shapes}
-              connectors={activeDiagram.connectors}
+              shapes={displayedShapes}
+              connectors={displayedConnectors}
               settings={activeDiagram.settings}
               viewport={activeDiagram.viewport}
               onUpdateViewport={handleUpdateViewport}
@@ -1539,6 +1746,7 @@ export function Editor() {
               onPaste={handlePaste}
               onUndo={handleUndo}
               onRedo={handleRedo}
+              readOnly={Boolean(activeAiPreview)}
             />
           </div>
         </div>
@@ -1561,6 +1769,17 @@ export function Editor() {
           onToggleCollapse={() => setIsFormatCollapsed(!isFormatCollapsed)}
         />
       </div>
+
+      <AiAssistantModal
+        isOpen={isAiModalOpen}
+        onClose={() => setIsAiModalOpen(false)}
+        initialPrompt={activeAiPreview?.prompt || ""}
+        isRegenerating={Boolean(activeAiPreview)}
+        isGenerating={isAiGenerating}
+        error={aiError}
+        onClearError={() => setAiError(null)}
+        onGenerate={handleGenerateAiDiagram}
+      />
     </div>
   );
 }

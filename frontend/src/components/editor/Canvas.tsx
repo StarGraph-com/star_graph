@@ -51,6 +51,7 @@ interface CanvasProps {
   onPaste: () => void;
   onUndo: () => void;
   onRedo: () => void;
+  readOnly?: boolean;
 }
 
 export function Canvas({
@@ -74,6 +75,7 @@ export function Canvas({
   onPaste,
   onUndo,
   onRedo,
+  readOnly = false,
 }: CanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [hoveredShapeId, setHoveredShapeId] = useState<string | null>(null);
@@ -132,6 +134,7 @@ export function Canvas({
 
   // Refs for keyboard shortcuts to always have fresh state without re-attaching window listeners
   const shortcutsRef = useRef({
+    readOnly,
     shapes,
     connectors,
     selectedShapeIds,
@@ -148,6 +151,7 @@ export function Canvas({
 
   useEffect(() => {
     shortcutsRef.current = {
+      readOnly,
       shapes,
       connectors,
       selectedShapeIds,
@@ -175,6 +179,7 @@ export function Canvas({
       }
 
       const {
+        readOnly: curReadOnly,
         shapes: curShapes,
         connectors: curConnectors,
         selectedShapeIds: curSelectedIds,
@@ -191,6 +196,8 @@ export function Canvas({
 
       if (e.code === "Space") {
         setIsSpacePressed(true);
+      } else if (curReadOnly) {
+        return;
       } else if (e.key === "Delete" || e.key === "Backspace") {
         e.preventDefault();
         curDelete();
@@ -311,8 +318,8 @@ export function Canvas({
     if (e.button !== 0 && e.button !== 1) return; // Only left or middle click
     const canvasPt = screenToCanvas(e.clientX, e.clientY);
 
-    // If space pressed or middle click, pan
-    if (isSpacePressed || e.button === 1) {
+    // If space pressed, middle click, or read-only preview, pan
+    if (readOnly || isSpacePressed || e.button === 1) {
       setMode("panning");
       setDragStartMouse({ x: e.clientX, y: e.clientY });
       return;
@@ -332,7 +339,7 @@ export function Canvas({
 
   // Shape Mouse Down (Move)
   const handleShapeMouseDown = (e: React.MouseEvent, shape: DiagramShape) => {
-    if (isSpacePressed) return;
+    if (readOnly || isSpacePressed) return;
     e.stopPropagation();
 
     onSelectConnector(null);
@@ -375,6 +382,7 @@ export function Canvas({
     shapeId: string,
     point: AnchorPoint
   ) => {
+    if (readOnly) return;
     e.stopPropagation();
     const canvasPt = screenToCanvas(e.clientX, e.clientY);
     setMode("connecting");
@@ -641,6 +649,7 @@ export function Canvas({
   // Drop from shape library
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
+    if (readOnly) return;
     const shapeType = e.dataTransfer.getData("application/stargraph-shape");
     if (!shapeType || !onAddShapeFromDrop) return;
     const pt = screenToCanvas(e.clientX, e.clientY);
@@ -663,7 +672,11 @@ export function Canvas({
     <div
       ref={containerRef}
       className={`relative w-full h-full select-none overflow-hidden ${
-        isSpacePressed || mode === "panning" ? "cursor-grab active:cursor-grabbing" : "cursor-default"
+        mode === "panning"
+          ? "cursor-grabbing"
+          : isSpacePressed || readOnly
+            ? "cursor-grab"
+            : "cursor-default"
       }`}
       style={{ backgroundColor: settings.backgroundColor }}
       onMouseDown={handleCanvasMouseDown}
@@ -728,12 +741,14 @@ export function Canvas({
                 key={connector.id}
                 connector={connector}
                 shapes={shapes}
-                isSelected={selectedConnectorId === connector.id}
+                isSelected={!readOnly && selectedConnectorId === connector.id}
                 onSelect={() => {
+                  if (readOnly) return;
                   onSelectShapes([]);
                   onSelectConnector(connector.id);
                 }}
                 onDoubleClickLabel={() => {
+                  if (readOnly) return;
                   setEditingConnectorId(connector.id);
                   setEditingConnectorText(connector.label || "");
                 }}
@@ -764,8 +779,8 @@ export function Canvas({
           {/* Shapes Layer */}
           <g className="shapes-layer">
             {shapes.map((shape) => {
-              const isSelected = selectedShapeIds.includes(shape.id);
-              const isHovered = hoveredShapeId === shape.id;
+              const isSelected = !readOnly && selectedShapeIds.includes(shape.id);
+              const isHovered = !readOnly && hoveredShapeId === shape.id;
 
               return (
                 <g
@@ -773,13 +788,16 @@ export function Canvas({
                   transform={`translate(${shape.x}, ${shape.y}) rotate(${shape.rotation || 0}, ${
                     shape.width / 2
                   }, ${shape.height / 2})`}
-                  className="pointer-events-auto cursor-move"
-                  onMouseEnter={() => setHoveredShapeId(shape.id)}
+                  className={readOnly ? "pointer-events-auto cursor-grab" : "pointer-events-auto cursor-move"}
+                  onMouseEnter={() => {
+                    if (!readOnly) setHoveredShapeId(shape.id);
+                  }}
                   onMouseLeave={() => {
                     if (hoveredShapeId === shape.id) setHoveredShapeId(null);
                   }}
                   onMouseDown={(e) => handleShapeMouseDown(e, shape)}
                   onDoubleClick={(e) => {
+                    if (readOnly) return;
                     e.stopPropagation();
                     setEditingShapeId(shape.id);
                     setEditingShapeText(shape.label);
@@ -788,29 +806,34 @@ export function Canvas({
                   <ShapeRenderer
                     shape={shape}
                     isSelected={isSelected}
-                    onAddCompartmentLine={(shapeId, section) => {
-                      const updated = shapes.map((s) => {
-                        if (s.id !== shapeId) return s;
-                        if (section === "attributes") {
-                          return {
-                            ...s,
-                            attributes: [...(s.attributes || []), "- newAttribute: Type"],
-                            height: Math.max(s.height, s.height + 22),
-                          };
-                        } else {
-                          return {
-                            ...s,
-                            methods: [...(s.methods || []), "+ newMethod(): Void"],
-                            height: Math.max(s.height, s.height + 22),
-                          };
-                        }
-                      });
-                      onUpdateShapes(updated, true);
-                    }}
+                    onAddCompartmentLine={
+                      readOnly
+                        ? undefined
+                        : (shapeId, section) => {
+                            const updated = shapes.map((s) => {
+                              if (s.id !== shapeId) return s;
+                              if (section === "attributes") {
+                                return {
+                                  ...s,
+                                  attributes: [...(s.attributes || []), "- newAttribute: Type"],
+                                  height: Math.max(s.height, s.height + 22),
+                                };
+                              } else {
+                                return {
+                                  ...s,
+                                  methods: [...(s.methods || []), "+ newMethod(): Void"],
+                                  height: Math.max(s.height, s.height + 22),
+                                };
+                              }
+                            });
+                            onUpdateShapes(updated, true);
+                          }
+                    }
                   />
 
                   {/* Anchor Connection Points (Shown on hover or when connecting) */}
-                  {(isHovered || mode === "connecting") &&
+                  {!readOnly &&
+                    (isHovered || mode === "connecting") &&
                     ANCHOR_POINTS.map((anchor) => {
                       // Relative to shape
                       const pt = getAnchorPoint({ ...shape, x: 0, y: 0 }, anchor);
@@ -839,7 +862,7 @@ export function Canvas({
           </g>
 
           {/* Bounding Box & Handles for Single Selection */}
-          {primarySelectedShape && mode !== "dragging" && (
+          {!readOnly && primarySelectedShape && mode !== "dragging" && (
             <g
               transform={`translate(${primarySelectedShape.x}, ${primarySelectedShape.y}) rotate(${
                 primarySelectedShape.rotation || 0
@@ -913,7 +936,7 @@ export function Canvas({
       </svg>
 
       {/* Inline Text Editor Overlay for Shapes */}
-      {editingShapeId && (() => {
+      {!readOnly && editingShapeId && (() => {
         const shape = shapes.find((s) => s.id === editingShapeId);
         if (!shape) return null;
         const screenX = shape.x * viewport.zoom + viewport.panX;
@@ -961,7 +984,7 @@ export function Canvas({
       })()}
 
       {/* Inline Text Editor Overlay for Connectors */}
-      {editingConnectorId && (() => {
+      {!readOnly && editingConnectorId && (() => {
         const conn = connectors.find((c) => c.id === editingConnectorId);
         if (!conn) return null;
         const fromShape = shapes.find((s) => s.id === conn.from.shapeId);
