@@ -315,3 +315,12 @@ drop trigger if exists on_project_created on public.projects;
 create trigger on_project_created
   after insert on public.projects
   for each row execute function public.handle_new_project();
+
+-- Table privileges let authenticated API requests reach the RLS policies above.
+grant usage on schema public to authenticated;
+grant select, insert, update on public.profiles to authenticated;
+grant select, insert, update, delete
+  on public.projects, public.project_members, public.nodes, public.diagram_content
+  to authenticated;
+grant select, insert, update on public.share_links, public.comments to authenticated;
+grant select, insert on public.diagram_versions to authenticated;

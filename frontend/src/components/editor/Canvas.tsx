@@ -260,14 +260,15 @@ export function Canvas({
       window.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("keyup", handleKeyUp);
     };
-  }, []);
+  }, [mode]);
 
   // Keep refs for viewport & callbacks to avoid stale closures in native wheel listener
   const viewportRef = useRef(viewport);
-  viewportRef.current = viewport;
-
   const onUpdateViewportRef = useRef(onUpdateViewport);
-  onUpdateViewportRef.current = onUpdateViewport;
+  useEffect(() => {
+    viewportRef.current = viewport;
+    onUpdateViewportRef.current = onUpdateViewport;
+  }, [viewport, onUpdateViewport]);
 
   // Native non-passive Wheel listener to prevent native browser page zoom
   useEffect(() => {
@@ -634,7 +635,9 @@ export function Canvas({
 
   // Window mouseup listener to guarantee drag/resize/rotate commits even when mouse leaves canvas
   const handleMouseUpRef = useRef(handleMouseUp);
-  handleMouseUpRef.current = handleMouseUp;
+  useEffect(() => {
+    handleMouseUpRef.current = handleMouseUp;
+  });
 
   useEffect(() => {
     const onWindowMouseUp = () => {

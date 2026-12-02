@@ -77,21 +77,21 @@ export function EditorTopBar({
   }, []);
 
   return (
-    <header className="h-12 bg-white border-b border-slate-200 px-3.5 flex items-center justify-between select-none z-30 shrink-0">
-      {/* Left: Logo & Breadcrumbs */}
-      <div className="flex items-center gap-3">
+    <header className="h-12 bg-white border-b border-slate-200 px-2 sm:px-3.5 flex items-center justify-between gap-2 select-none z-30 shrink-0">
+      {/* Left: Logo & Breadcrumbs (shrinks and truncates on narrow screens) */}
+      <div className="flex items-center gap-3 min-w-0 flex-1">
         {/* Logo */}
-        <div className="flex items-center gap-2 pr-3 border-r border-slate-200">
+        <div className="flex items-center gap-2 pr-3 border-r border-slate-200 shrink-0">
           <div className="w-7 h-7 rounded-lg bg-indigo-600 flex items-center justify-center text-white shadow-xs">
             <Sparkles className="w-4 h-4" />
           </div>
-          <span className="font-bold text-[15px] tracking-tight text-slate-900">
+          <span className="hidden lg:inline font-bold text-[15px] tracking-tight text-slate-900">
             Star<span className="text-indigo-600">graph</span>
           </span>
         </div>
 
         {/* Breadcrumb & Project Name */}
-        <div className="flex items-center gap-1.5 text-xs text-slate-500">
+        <div className="flex items-center gap-1.5 text-xs text-slate-500 min-w-0 overflow-hidden whitespace-nowrap">
           {isEditingProject ? (
             <input
               type="text"
@@ -119,41 +119,43 @@ export function EditorTopBar({
                 setTempProjectName(projectName);
                 setIsEditingProject(true);
               }}
-              className="font-medium text-slate-800 hover:bg-slate-100 hover:text-indigo-600 px-1.5 py-0.5 rounded cursor-pointer transition-colors"
+              className="hidden md:inline truncate max-w-[180px] font-medium text-slate-800 hover:bg-slate-100 hover:text-indigo-600 px-1.5 py-0.5 rounded cursor-pointer transition-colors"
               title="Click to rename project"
             >
               {projectName}
             </span>
           )}
-          <span className="text-slate-300">/</span>
-          <span className="text-slate-600">{folderName}</span>
-          <span className="text-slate-300">/</span>
-          <span className="font-semibold text-slate-900">{activeDiagram.name}</span>
+          <span className="hidden md:inline text-slate-300">/</span>
+          <span className="hidden xl:inline truncate max-w-[140px] text-slate-600">{folderName}</span>
+          <span className="hidden xl:inline text-slate-300">/</span>
+          <span className="truncate font-semibold text-slate-900" title={activeDiagram.name}>
+            {activeDiagram.name}
+          </span>
 
           {/* Auto-Save Status Indicator */}
-          <div className="ml-2 pl-2 border-l border-slate-200 flex items-center gap-1.5 text-[11px]">
+          <div className="ml-2 pl-2 border-l border-slate-200 flex items-center gap-1.5 text-[11px] shrink-0">
             {saveStatus === "saving" && (
               <span className="flex items-center gap-1 text-indigo-600 font-medium">
                 <Loader2 className="w-3 h-3 animate-spin" />
-                <span>Saving...</span>
+                <span className="hidden lg:inline">Saving...</span>
               </span>
             )}
             {saveStatus === "saved" && (
               <span className="flex items-center gap-1 text-slate-500">
                 <Check className="w-3 h-3 text-emerald-600" />
-                <span>Saved</span>
+                <span className="hidden lg:inline">Saved</span>
               </span>
             )}
             {saveStatus === "error" && (
               <span className="flex items-center gap-1 text-red-600 font-medium">
                 <AlertCircle className="w-3 h-3" />
-                <span>Save failed</span>
+                <span className="hidden lg:inline">Save failed</span>
               </span>
             )}
             {saveStatus === "idle" && (
               <span className="flex items-center gap-1 text-slate-400">
                 <Cloud className="w-3 h-3" />
-                <span>Synced</span>
+                <span className="hidden lg:inline">Synced</span>
               </span>
             )}
           </div>
@@ -161,7 +163,7 @@ export function EditorTopBar({
       </div>
 
       {/* Center: Undo / Redo & Zoom Control */}
-      <div className="flex items-center gap-1.5">
+      <div className="flex items-center gap-1.5 shrink-0">
         <button
           onClick={onUndo}
           disabled={!canUndo || isPreviewMode}
@@ -238,16 +240,18 @@ export function EditorTopBar({
         </div>
       </div>
 
-      {/* Right: AI Assistant, Export & Share Actions */}
-      <div className="flex items-center gap-2">
+      {/* Right: AI Assistant, Export & Share Actions (icon-only on narrow screens) */}
+      <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
         {onOpenAiAssistant && (
           <button
             type="button"
             onClick={onOpenAiAssistant}
+            title="Generate a diagram from a text prompt"
+            aria-label="AI Assistant"
             className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-md hover:bg-indigo-100 hover:border-indigo-300 transition-colors shadow-2xs"
           >
             <Sparkles className="w-3.5 h-3.5 text-indigo-600" />
-            <span>AI Assistant</span>
+            <span className="hidden lg:inline">AI Assistant</span>
           </button>
         )}
 
@@ -255,10 +259,12 @@ export function EditorTopBar({
         <div className="relative" ref={exportMenuRef}>
           <button
             onClick={() => setShowExportMenu(!showExportMenu)}
+            aria-label="Export"
+            title="Export"
             className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 border border-slate-300 rounded-md hover:bg-slate-50 hover:border-slate-400 transition-colors shadow-2xs"
           >
             <Download className="w-3.5 h-3.5 text-slate-600" />
-            <span>Export</span>
+            <span className="hidden lg:inline">Export</span>
             <ChevronDown className="w-3 h-3 text-slate-400" />
           </button>
 
@@ -292,10 +298,11 @@ export function EditorTopBar({
         <button
           disabled
           title="Sharing features coming soon"
+          aria-label="Share"
           className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-slate-100 text-slate-400 rounded-md cursor-not-allowed border border-slate-200"
         >
           <Share2 className="w-3.5 h-3.5" />
-          <span>Share</span>
+          <span className="hidden lg:inline">Share</span>
         </button>
       </div>
     </header>

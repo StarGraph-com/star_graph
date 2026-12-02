@@ -67,8 +67,8 @@ export function calculateConnectorPath(
     const dist = Math.hypot(dx, dy);
     const curvature = Math.max(30, dist * 0.35);
 
-    let cp1 = { x: start.x, y: start.y };
-    let cp2 = { x: end.x, y: end.y };
+    const cp1 = { x: start.x, y: start.y };
+    const cp2 = { x: end.x, y: end.y };
 
     if (startAnchor === "right") cp1.x += curvature;
     else if (startAnchor === "left") cp1.x -= curvature;
@@ -117,7 +117,7 @@ export function calculateConnectorPath(
   else if (endAnchor === "left") p4.x -= offset;
   else if (endAnchor === "right") p4.x += offset;
 
-  let points: Point[] = [start];
+  const points: Point[] = [start];
 
   if (startAnchor === "left" || startAnchor === "right") {
     // Horizontal then vertical

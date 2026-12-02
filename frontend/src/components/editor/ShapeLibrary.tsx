@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import {
   Search,
   ChevronDown,
@@ -64,22 +64,18 @@ export function ShapeLibrary({
   const [searchQuery, setSearchQuery] = useState("");
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({
     general: true,
-    flowchart: false,
-    uml_class: false,
-    uml_usecase: false,
-    uml_sequence: false,
-    erd: false,
-    architecture: false,
     connectors: true,
+    [activeDiagramType]: true,
   });
 
-  // Automatically open the matching category when active diagram type changes
-  useEffect(() => {
-    setOpenSections((prev) => ({
-      ...prev,
+  const [previousDiagramType, setPreviousDiagramType] = useState(activeDiagramType);
+  if (previousDiagramType !== activeDiagramType) {
+    setPreviousDiagramType(activeDiagramType);
+    setOpenSections({
+      ...openSections,
       [activeDiagramType]: true,
-    }));
-  }, [activeDiagramType]);
+    });
+  }
 
   const toggleSection = (key: string) => {
     setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
