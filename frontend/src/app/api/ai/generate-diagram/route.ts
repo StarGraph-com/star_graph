@@ -1,7 +1,8 @@
 import { type NextRequest, NextResponse } from "next/server";
 
 const PRIVATE_HEADERS = { "Cache-Control": "no-store" };
-const REQUEST_TIMEOUT_MS = 35_000;
+// Covers the backend's primary + fallback Gemini calls (60s each).
+const REQUEST_TIMEOUT_MS = 130_000;
 
 function json(body: object, status = 200) {
   return NextResponse.json(body, { status, headers: PRIVATE_HEADERS });

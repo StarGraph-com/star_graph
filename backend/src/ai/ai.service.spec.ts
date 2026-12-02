@@ -269,7 +269,7 @@ describe('AiService', () => {
     );
   });
 
-  it('falls back to gemini-2.5-flash-lite when primary model returns 503', async () => {
+  it('falls back to gemini-3.5-flash-lite when primary model returns 503', async () => {
     const fallbackPayload = {
       name: 'Fallback Flow',
       type: 'flowchart',
@@ -308,8 +308,8 @@ describe('AiService', () => {
 
     expect(result.name).toBe('Fallback Flow');
     expect(fetchSpy).toHaveBeenCalledTimes(2);
-    expect(fetchSpy.mock.calls[0]?.[0]).toContain('gemini-2.5-flash:');
-    expect(fetchSpy.mock.calls[1]?.[0]).toContain('gemini-2.5-flash-lite:');
+    expect(fetchSpy.mock.calls[0]?.[0]).toContain('gemini-3.5-flash:');
+    expect(fetchSpy.mock.calls[1]?.[0]).toContain('gemini-3.5-flash-lite:');
   });
 
   it('throws ServiceUnavailableException when all candidate models return 503', async () => {
