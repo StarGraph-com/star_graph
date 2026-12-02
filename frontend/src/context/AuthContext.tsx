@@ -17,16 +17,16 @@ type AuthContextValue = {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<AuthUser | null>(null);
-  const [loadingSession, setLoadingSession] = useState(true);
+  const [user, setUser] = useState<AuthUser | null>(() =>
+    isSupabaseConfigured ? null : { id: "demo-user-123", email: "developer@stargraph.io" }
+  );
+  const [loadingSession, setLoadingSession] = useState(isSupabaseConfigured);
   const [sessionError, setSessionError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
 
     if (!isSupabaseConfigured) {
-      setUser({ id: "demo-user-123", email: "developer@stargraph.io" });
-      setLoadingSession(false);
       return;
     }
 
@@ -55,12 +55,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const {
       data: { subscription },
     } = sb.auth.onAuthStateChange((_event, session) => {
+      if (!active) return;
       if (session?.user) {
         setUser({ id: session.user.id, email: session.user.email ?? null });
       } else {
         setUser(null);
       }
       setLoadingSession(false);
+      setSessionError(null);
     });
 
     return () => {
@@ -83,6 +85,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (data.user) {
       const authUser = { id: data.user.id, email: data.user.email ?? null };
       setUser(authUser);
+      setSessionError(null);
       return { user: authUser };
     }
     return { user: null };
@@ -143,7 +146,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   async function logout() {
     if (isSupabaseConfigured) {
       const sb = getSupabase();
-      await sb.auth.signOut();
+      const { error } = await sb.auth.signOut();
+      if (error) throw new Error(error.message);
     }
     setUser(null);
     setSessionError(null);
