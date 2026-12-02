@@ -13,7 +13,10 @@ import {
 } from './ai.schema';
 import { GeneratedDiagram } from './ai.types';
 
-const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+const DEFAULT_GEMINI_MODELS = [
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+] as const;
 const REQUEST_TIMEOUT_MS = 30_000;
 
 interface GeminiPart {
@@ -70,12 +73,66 @@ export class AiService {
       });
     }
 
-    const model = process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL;
+    const configuredModel = process.env.GEMINI_MODEL?.trim();
+    const candidateModels = configuredModel
+      ? [configuredModel]
+      : [...DEFAULT_GEMINI_MODELS];
+
+    for (let i = 0; i < candidateModels.length; i++) {
+      const response = await this.requestModel(
+        candidateModels[i],
+        apiKey,
+        prompt,
+      );
+
+      if (response.ok) {
+        const body = (await response
+          .json()
+          .catch(() => null)) as GeminiResponseBody | null;
+
+        const rawText = body ? extractCandidateText(body) : null;
+        if (!rawText) {
+          throw new BadGatewayException({
+            statusCode: HttpStatus.BAD_GATEWAY,
+            code: 'INVALID_AI_RESPONSE',
+            message: 'AI returned an empty response. Please try again.',
+          });
+        }
+
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(rawText);
+        } catch {
+          throw new BadGatewayException({
+            statusCode: HttpStatus.BAD_GATEWAY,
+            code: 'INVALID_AI_RESPONSE',
+            message: 'AI returned malformed JSON output. Please try again.',
+          });
+        }
+
+        return validateAndNormalizeDiagram(parsed);
+      }
+
+      const hasFallback = i < candidateModels.length - 1;
+      if (response.status >= 500 && hasFallback) {
+        continue;
+      }
+
+      throw this.mapUpstreamError(response.status);
+    }
+
+    throw this.mapUpstreamError(HttpStatus.SERVICE_UNAVAILABLE);
+  }
+
+  private async requestModel(
+    model: string,
+    apiKey: string,
+    prompt: string,
+  ): Promise<Response> {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
 
-    let response: Response;
     try {
-      response = await fetch(url, {
+      return await fetch(url, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -115,36 +172,6 @@ export class AiService {
         message: 'Unable to reach the AI service right now. Please try again.',
       });
     }
-
-    const body = (await response
-      .json()
-      .catch(() => null)) as GeminiResponseBody | null;
-
-    if (!response.ok) {
-      throw this.mapUpstreamError(response.status);
-    }
-
-    const rawText = body ? extractCandidateText(body) : null;
-    if (!rawText) {
-      throw new BadGatewayException({
-        statusCode: HttpStatus.BAD_GATEWAY,
-        code: 'INVALID_AI_RESPONSE',
-        message: 'AI returned an empty response. Please try again.',
-      });
-    }
-
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(rawText);
-    } catch {
-      throw new BadGatewayException({
-        statusCode: HttpStatus.BAD_GATEWAY,
-        code: 'INVALID_AI_RESPONSE',
-        message: 'AI returned malformed JSON output. Please try again.',
-      });
-    }
-
-    return validateAndNormalizeDiagram(parsed);
   }
 
   private mapUpstreamError(status: number): HttpException {

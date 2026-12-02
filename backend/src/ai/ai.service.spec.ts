@@ -10,7 +10,7 @@ import { AiService } from './ai.service';
 describe('AiService', () => {
   const originalKey = process.env.GEMINI_API_KEY;
   const originalModel = process.env.GEMINI_MODEL;
-  let fetchSpy: jest.SpyInstance;
+  let fetchSpy: jest.SpiedFunction<typeof fetch>;
 
   beforeEach(() => {
     process.env.GEMINI_API_KEY = 'test-gemini-key';
@@ -267,5 +267,60 @@ describe('AiService', () => {
     await expect(service.generateDiagram('Timeout')).rejects.toThrow(
       GatewayTimeoutException,
     );
+  });
+
+  it('falls back to gemini-2.5-flash-lite when primary model returns 503', async () => {
+    const fallbackPayload = {
+      name: 'Fallback Flow',
+      type: 'flowchart',
+      shapes: [
+        {
+          id: 'n1',
+          type: 'flowchart_start_end',
+          label: 'Start',
+          x: 80,
+          y: 80,
+          width: 130,
+          height: 50,
+        },
+      ],
+      connectors: [],
+    };
+
+    fetchSpy
+      .mockResolvedValueOnce(
+        new Response('Service Unavailable', { status: 503 }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({
+          candidates: [
+            {
+              content: {
+                parts: [{ text: JSON.stringify(fallbackPayload) }],
+              },
+            },
+          ],
+        }),
+      );
+
+    const service = new AiService();
+    const result = await service.generateDiagram('Fallback flow');
+
+    expect(result.name).toBe('Fallback Flow');
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(fetchSpy.mock.calls[0]?.[0]).toContain('gemini-2.5-flash:');
+    expect(fetchSpy.mock.calls[1]?.[0]).toContain('gemini-2.5-flash-lite:');
+  });
+
+  it('throws ServiceUnavailableException when all candidate models return 503', async () => {
+    fetchSpy
+      .mockResolvedValueOnce(new Response('Overloaded', { status: 503 }))
+      .mockResolvedValueOnce(new Response('Overloaded', { status: 503 }));
+
+    const service = new AiService();
+    await expect(service.generateDiagram('All overloaded')).rejects.toThrow(
+      ServiceUnavailableException,
+    );
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
   });
 });
