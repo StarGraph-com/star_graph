@@ -34,6 +34,8 @@ interface EditorTopBarProps {
   onZoomChange: (newZoom: number) => void;
   onFitToScreen: () => void;
   saveStatus?: SaveStatus;
+  onOpenAiAssistant?: () => void;
+  isPreviewMode?: boolean;
 }
 
 export function EditorTopBar({
@@ -49,6 +51,8 @@ export function EditorTopBar({
   onZoomChange,
   onFitToScreen,
   saveStatus = "saved",
+  onOpenAiAssistant,
+  isPreviewMode = false,
 }: EditorTopBarProps) {
   const [isEditingProject, setIsEditingProject] = useState(false);
   const [tempProjectName, setTempProjectName] = useState(projectName);
@@ -57,10 +61,6 @@ export function EditorTopBar({
 
   const zoomMenuRef = useRef<HTMLDivElement>(null);
   const exportMenuRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    setTempProjectName(projectName);
-  }, [projectName]);
 
   // Click outside listener for dropdown menus
   useEffect(() => {
@@ -115,7 +115,10 @@ export function EditorTopBar({
             />
           ) : (
             <span
-              onClick={() => setIsEditingProject(true)}
+              onClick={() => {
+                setTempProjectName(projectName);
+                setIsEditingProject(true);
+              }}
               className="font-medium text-slate-800 hover:bg-slate-100 hover:text-indigo-600 px-1.5 py-0.5 rounded cursor-pointer transition-colors"
               title="Click to rename project"
             >
@@ -161,7 +164,7 @@ export function EditorTopBar({
       <div className="flex items-center gap-1.5">
         <button
           onClick={onUndo}
-          disabled={!canUndo}
+          disabled={!canUndo || isPreviewMode}
           title="Undo (Ctrl+Z)"
           className="p-1.5 rounded text-slate-600 hover:text-slate-900 hover:bg-slate-100 disabled:opacity-40 disabled:hover:bg-transparent transition-colors"
         >
@@ -169,7 +172,7 @@ export function EditorTopBar({
         </button>
         <button
           onClick={onRedo}
-          disabled={!canRedo}
+          disabled={!canRedo || isPreviewMode}
           title="Redo (Ctrl+Y or Ctrl+Shift+Z)"
           className="p-1.5 rounded text-slate-600 hover:text-slate-900 hover:bg-slate-100 disabled:opacity-40 disabled:hover:bg-transparent transition-colors"
         >
@@ -235,8 +238,19 @@ export function EditorTopBar({
         </div>
       </div>
 
-      {/* Right: Export & Share Actions */}
+      {/* Right: AI Assistant, Export & Share Actions */}
       <div className="flex items-center gap-2">
+        {onOpenAiAssistant && (
+          <button
+            type="button"
+            onClick={onOpenAiAssistant}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-md hover:bg-indigo-100 hover:border-indigo-300 transition-colors shadow-2xs"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-indigo-600" />
+            <span>AI Assistant</span>
+          </button>
+        )}
+
         {/* Export Button */}
         <div className="relative" ref={exportMenuRef}>
           <button
