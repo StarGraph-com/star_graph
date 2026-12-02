@@ -54,7 +54,16 @@ import {
   apiFetchProjects,
 } from "@/lib/supabaseClient";
 import { NodeRow } from "@/types/database";
-import { Check, Loader2, RotateCcw, Sparkles, X } from "lucide-react";
+import {
+  Check,
+  FolderTree,
+  Loader2,
+  RotateCcw,
+  Shapes,
+  SlidersHorizontal,
+  Sparkles,
+  X,
+} from "lucide-react";
 
 interface HistoryEntry {
   shapes: DiagramShape[];
@@ -73,7 +82,13 @@ interface AiPreviewState {
   };
 }
 
-function computeFittedViewport(shapes: DiagramShape[]): {
+// Canvas size used before the canvas element is measured
+const FALLBACK_CANVAS_SIZE = { width: 760, height: 540 };
+
+function computeFittedViewport(
+  shapes: DiagramShape[],
+  canvasSize: { width: number; height: number }
+): {
   panX: number;
   panY: number;
   zoom: number;
@@ -96,13 +111,16 @@ function computeFittedViewport(shapes: DiagramShape[]): {
 
   const bboxWidth = maxX - minX;
   const bboxHeight = maxY - minY;
-  const availableW = 760;
-  const availableH = 540;
-  const scaleW = availableW / (bboxWidth + 120);
-  const scaleH = availableH / (bboxHeight + 120);
-  const targetZoom = Math.min(1.2, Math.max(0.4, Math.min(scaleW, scaleH)));
-  const targetPanX = 400 - (minX + bboxWidth / 2) * targetZoom;
-  const targetPanY = 300 - (minY + bboxHeight / 2) * targetZoom;
+  // Keep a screen margin around the diagram: 40 px, or 16 px on small canvases
+  const margin = Math.min(canvasSize.width, canvasSize.height) < 500 ? 16 : 40;
+  const availableW = Math.max(1, canvasSize.width - 2 * margin);
+  const availableH = Math.max(1, canvasSize.height - 2 * margin);
+  const scaleW = availableW / Math.max(1, bboxWidth);
+  const scaleH = availableH / Math.max(1, bboxHeight);
+  // 0.2 matches the canvas's own minimum zoom, so large diagrams still fit
+  const targetZoom = Math.min(1.2, Math.max(0.2, Math.min(scaleW, scaleH)));
+  const targetPanX = canvasSize.width / 2 - (minX + bboxWidth / 2) * targetZoom;
+  const targetPanY = canvasSize.height / 2 - (minY + bboxHeight / 2) * targetZoom;
 
   return { panX: targetPanX, panY: targetPanY, zoom: targetZoom };
 }
@@ -202,15 +220,51 @@ export function Editor() {
   const [isExplorerCollapsed, setIsExplorerCollapsed] = useState(false);
   const [isLibraryCollapsed, setIsLibraryCollapsed] = useState(false);
   const [isFormatCollapsed, setIsFormatCollapsed] = useState(false);
+  // Phone layout (< 768 px): side panels open as drawers over the canvas, one at a time
+  const [isPhoneLayout, setIsPhoneLayout] = useState(false);
+
+  // The canvas area element, measured for Fit to Screen and for placing new shapes
+  const canvasAreaRef = useRef<HTMLDivElement>(null);
+  const getCanvasSize = useCallback(() => {
+    const el = canvasAreaRef.current;
+    if (!el || el.clientWidth === 0 || el.clientHeight === 0) return FALLBACK_CANVAS_SIZE;
+    return { width: el.clientWidth, height: el.clientHeight };
+  }, []);
+
+  const isPhoneDrawerOpen = !isExplorerCollapsed || !isLibraryCollapsed || !isFormatCollapsed;
+  const closePhoneDrawers = () => {
+    setIsExplorerCollapsed(true);
+    setIsLibraryCollapsed(true);
+    setIsFormatCollapsed(true);
+  };
+  // Toggle a side panel. On phones, opening one drawer closes the others.
+  const togglePanel = (panel: "explorer" | "library" | "format") => {
+    const setters = {
+      explorer: setIsExplorerCollapsed,
+      library: setIsLibraryCollapsed,
+      format: setIsFormatCollapsed,
+    };
+    const collapsed = { explorer: isExplorerCollapsed, library: isLibraryCollapsed, format: isFormatCollapsed };
+    if (isPhoneLayout && collapsed[panel]) closePhoneDrawers();
+    setters[panel](!collapsed[panel]);
+  };
+  // Desktop: the wrapper has no box (display: contents), so the panel stays a flex item.
+  // Phones: a collapsed panel is hidden, and an open one floats over the canvas.
+  const phoneDrawerClass = (collapsed: boolean, side: "left" | "right") => {
+    if (!isPhoneLayout) return "contents";
+    if (collapsed) return "hidden";
+    return `absolute inset-y-0 ${side === "left" ? "left-0" : "right-0"} z-40 flex max-w-[85%] overflow-hidden shadow-2xl`;
+  };
 
   // Responsive panels: collapse side panels as the window narrows so the canvas keeps
   // usable space. Applied on load and whenever a breakpoint is crossed; in between,
   // the user's own expand/collapse choices are left alone.
   useEffect(() => {
-    const rules: Array<[string, (collapsed: boolean) => void]> = [
+    const rules: Array<[string, (matches: boolean) => void]> = [
       ["(max-width: 1279px)", setIsFormatCollapsed],
       ["(max-width: 1023px)", setIsExplorerCollapsed],
       ["(max-width: 767px)", setIsLibraryCollapsed],
+      ["(max-width: 767px)", setIsPhoneLayout],
     ];
     const cleanups = rules.map(([query, setCollapsed]) => {
       const media = window.matchMedia(query);
@@ -929,9 +983,16 @@ export function Editor() {
         toast.info("Accept or discard the AI preview first");
         return;
       }
-      const centerX = (600 - activeDiagram.viewport.panX) / activeDiagram.viewport.zoom;
-      const centerY = (400 - activeDiagram.viewport.panY) / activeDiagram.viewport.zoom;
-      const newShape = createShape(shapeType, { x: centerX, y: centerY });
+      const canvasSize = getCanvasSize();
+      const centerX = (canvasSize.width / 2 - activeDiagram.viewport.panX) / activeDiagram.viewport.zoom;
+      const centerY = (canvasSize.height / 2 - activeDiagram.viewport.panY) / activeDiagram.viewport.zoom;
+      const created = createShape(shapeType, { x: centerX, y: centerY });
+      // Center the shape on the point, not its top-left corner
+      const newShape = {
+        ...created,
+        x: Math.round(centerX - created.width / 2),
+        y: Math.round(centerY - created.height / 2),
+      };
 
       pushHistory(activeTabId, activeDiagram.shapes, activeDiagram.connectors);
       const updatedDiagram: DiagramData = {
@@ -945,8 +1006,10 @@ export function Editor() {
       setSelectedShapeIds([newShape.id]);
       setSelectedConnectorId(null);
       triggerAutoSave(updatedDiagram);
+      // On phones the library drawer covers the canvas: close it so the new shape shows
+      if (isPhoneLayout) setIsLibraryCollapsed(true);
     },
-    [activeDiagram, activeTabId, aiPreview, createShape, pushHistory, toast, triggerAutoSave]
+    [activeDiagram, activeTabId, aiPreview, createShape, getCanvasSize, isPhoneLayout, pushHistory, toast, triggerAutoSave]
   );
 
   // Add shape from drop
@@ -1296,7 +1359,7 @@ export function Editor() {
         setSelectedConnectorId(null);
 
         if (effectiveMode === "replace" || activeDiagram.shapes.length === 0) {
-          handleUpdateViewport(computeFittedViewport(payload.diagram.shapes));
+          handleUpdateViewport(computeFittedViewport(payload.diagram.shapes, getCanvasSize()));
         }
       } catch {
         setAiError("Network error while generating diagram. Please try again.");
@@ -1310,6 +1373,7 @@ export function Editor() {
       activeDiagram,
       activeTabId,
       currentSessionCache.lastSnapshot,
+      getCanvasSize,
       currentSessionCache.turns,
       handleUpdateViewport,
     ]
@@ -1383,8 +1447,8 @@ export function Editor() {
 
   // Fit To Screen
   const handleFitToScreen = useCallback(() => {
-    handleUpdateViewport(computeFittedViewport(displayedShapes));
-  }, [displayedShapes, handleUpdateViewport]);
+    handleUpdateViewport(computeFittedViewport(displayedShapes, getCanvasSize()));
+  }, [displayedShapes, getCanvasSize, handleUpdateViewport]);
 
   // Open file in Tab
   const handleOpenFile = useCallback(
@@ -1738,7 +1802,17 @@ export function Editor() {
 
       {/* 2. Workspace Body: Explorer | Shape Library | Canvas | Format Panel */}
       <div className="flex-1 flex overflow-hidden relative">
+        {/* Phones: a backdrop behind an open drawer; a tap closes it */}
+        {isPhoneLayout && isPhoneDrawerOpen && (
+          <div
+            className="absolute inset-0 z-30 bg-slate-900/30"
+            aria-hidden="true"
+            onClick={closePhoneDrawers}
+          />
+        )}
+
         {/* Left: Explorer Sidebar (260px) */}
+        <div className={phoneDrawerClass(isExplorerCollapsed, "left")}>
         <ExplorerSidebar
           projectTree={projectTree}
           activeFileId={activeTabId}
@@ -1749,18 +1823,21 @@ export function Editor() {
           onCreateDiagramInFolder={handleCreateDiagramInFolder}
           onCreateFolder={handleCreateFolder}
           isCollapsed={isExplorerCollapsed}
-          onToggleCollapse={() => setIsExplorerCollapsed(!isExplorerCollapsed)}
+          onToggleCollapse={() => togglePanel("explorer")}
         />
+        </div>
 
         {/* Left of Canvas: Shape Library Panel (240px) */}
+        <div className={phoneDrawerClass(isLibraryCollapsed, "left")}>
         <ShapeLibrary
           activeDiagramType={activeDiagram.type}
           onAddShapeAtCenter={handleAddShapeAtCenter}
           onSelectConnectorPreset={setActiveConnectorPreset}
           activeConnectorPreset={activeConnectorPreset}
           isCollapsed={isLibraryCollapsed}
-          onToggleCollapse={() => setIsLibraryCollapsed(!isLibraryCollapsed)}
+          onToggleCollapse={() => togglePanel("library")}
         />
+        </div>
 
         {/* Center: File Tabs on top + Canvas below */}
         <div className="flex-1 flex flex-col min-w-0 overflow-hidden relative">
@@ -1771,7 +1848,29 @@ export function Editor() {
             onCloseTab={handleCloseTab}
           />
 
-          <div className="flex-1 relative overflow-hidden">
+          <div ref={canvasAreaRef} className="flex-1 relative overflow-hidden">
+            {/* Phones: the collapsed panel rails are hidden, so these buttons open the drawers */}
+            {isPhoneLayout && (
+              <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 flex gap-1 rounded-lg border border-slate-200 bg-white/95 p-1 shadow-md">
+                {[
+                  { panel: "explorer" as const, label: "Files", Icon: FolderTree },
+                  { panel: "library" as const, label: "Shapes", Icon: Shapes },
+                  { panel: "format" as const, label: "Format", Icon: SlidersHorizontal },
+                ].map(({ panel, label, Icon }) => (
+                  <button
+                    key={panel}
+                    type="button"
+                    onClick={() => togglePanel(panel)}
+                    aria-label={`Open ${label}`}
+                    title={label}
+                    className="flex h-10 w-10 items-center justify-center rounded-md text-slate-600 hover:bg-slate-100 active:bg-slate-200"
+                  >
+                    <Icon className="h-5 w-5" />
+                  </button>
+                ))}
+              </div>
+            )}
+
             {contentLoading ? (
               <div className="absolute inset-0 z-30 bg-white/70 backdrop-blur-xs flex items-center justify-center">
                 <div className="flex items-center gap-2 text-xs font-medium text-slate-600 bg-white px-3 py-2 rounded-lg border border-slate-200 shadow-sm">
@@ -1857,10 +1956,12 @@ export function Editor() {
               onRedo={handleRedo}
               readOnly={Boolean(activeAiPreview)}
             />
+
           </div>
         </div>
 
         {/* Right: Format Panel (260px) */}
+        <div className={phoneDrawerClass(isFormatCollapsed, "right")}>
         <FormatPanel
           selectedShapes={selectedShapesList}
           selectedConnector={selectedConnectorObj}
@@ -1875,8 +1976,9 @@ export function Editor() {
           onAlign={handleAlign}
           onDistribute={handleDistribute}
           isCollapsed={isFormatCollapsed}
-          onToggleCollapse={() => setIsFormatCollapsed(!isFormatCollapsed)}
+          onToggleCollapse={() => togglePanel("format")}
         />
+        </div>
       </div>
 
       <AiAssistantModal
