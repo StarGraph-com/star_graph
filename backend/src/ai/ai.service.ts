@@ -9,9 +9,10 @@ import {
 import {
   DIAGRAM_RESPONSE_SCHEMA,
   DIAGRAM_SYSTEM_INSTRUCTION,
+  buildDiagramUserPrompt,
   validateAndNormalizeDiagram,
 } from './ai.schema';
-import { GeneratedDiagram } from './ai.types';
+import { GenerateDiagramRequest, GeneratedDiagram } from './ai.types';
 
 const DEFAULT_GEMINI_MODELS = [
   'gemini-2.5-flash',
@@ -60,9 +61,12 @@ function extractCandidateText(payload: GeminiResponseBody): string | null {
 @Injectable()
 export class AiService {
   /**
-   * Generates and validates a structured StarGraph diagram from a user prompt.
+   * Generates and validates a structured StarGraph diagram from a user prompt
+   * and optional session/canvas context.
    */
-  async generateDiagram(prompt: string): Promise<GeneratedDiagram> {
+  async generateDiagram(
+    input: string | GenerateDiagramRequest,
+  ): Promise<GeneratedDiagram> {
     const apiKey = process.env.GEMINI_API_KEY?.trim();
     if (!apiKey) {
       throw new ServiceUnavailableException({
@@ -73,6 +77,10 @@ export class AiService {
       });
     }
 
+    const request: GenerateDiagramRequest =
+      typeof input === 'string' ? { prompt: input } : input;
+    const expandedPrompt = buildDiagramUserPrompt(request);
+
     const configuredModel = process.env.GEMINI_MODEL?.trim();
     const candidateModels = configuredModel
       ? [configuredModel]
@@ -82,7 +90,7 @@ export class AiService {
       const response = await this.requestModel(
         candidateModels[i],
         apiKey,
-        prompt,
+        expandedPrompt,
       );
 
       if (response.ok) {

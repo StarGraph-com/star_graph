@@ -323,4 +323,156 @@ describe('AiService', () => {
     );
     expect(fetchSpy).toHaveBeenCalledTimes(2);
   });
+
+  it('expands prompt with currentDiagram and promptHistory in update mode', async () => {
+    const updatedPayload = {
+      name: 'User Authentication Flow',
+      type: 'flowchart',
+      shapes: [
+        {
+          id: 'start',
+          type: 'flowchart_start_end',
+          label: 'Start',
+          x: 100,
+          y: 80,
+          width: 130,
+          height: 50,
+        },
+        {
+          id: 'mfa',
+          type: 'flowchart_process',
+          label: 'Verify OTP',
+          x: 340,
+          y: 80,
+          width: 150,
+          height: 70,
+        },
+      ],
+      connectors: [
+        {
+          id: 'c1',
+          fromShapeId: 'start',
+          fromPoint: 'right',
+          toShapeId: 'mfa',
+          toPoint: 'left',
+          style: 'orthogonal',
+          startArrow: 'none',
+          endArrow: 'arrow',
+          dashed: false,
+        },
+      ],
+    };
+
+    fetchSpy.mockResolvedValueOnce(
+      Response.json({
+        candidates: [
+          {
+            content: {
+              parts: [{ text: JSON.stringify(updatedPayload) }],
+            },
+          },
+        ],
+      }),
+    );
+
+    const service = new AiService();
+    const result = await service.generateDiagram({
+      prompt: 'Add MFA verification step',
+      mode: 'update',
+      promptHistory: ['Create a user authentication flow'],
+      currentDiagram: {
+        name: 'User Authentication Flow',
+        type: 'flowchart',
+        shapes: [
+          {
+            id: 'start',
+            type: 'flowchart_start_end',
+            label: 'Start',
+            x: 100,
+            y: 80,
+            width: 130,
+            height: 50,
+          },
+        ],
+        connectors: [],
+      },
+    });
+
+    expect(result.shapes).toHaveLength(2);
+    const sentInit = fetchSpy.mock.calls[0]?.[1];
+    const rawBody = typeof sentInit?.body === 'string' ? sentInit.body : '';
+    const sentBody = JSON.parse(rawBody) as {
+      contents: Array<{ parts: Array<{ text: string }> }>;
+    };
+    const sentPrompt = sentBody.contents[0].parts[0].text;
+    expect(sentPrompt).toContain('Previous session prompts:');
+    expect(sentPrompt).toContain('Create a user authentication flow');
+    expect(sentPrompt).toContain('Current diagram JSON:');
+    expect(sentPrompt).toContain('"id":"start"');
+    expect(sentPrompt).toContain('Keep existing (x, y, width, height)');
+    expect(sentPrompt).toContain('Add MFA verification step');
+  });
+
+  it('ignores currentDiagram and sends raw prompt in replace mode', async () => {
+    const freshPayload = {
+      name: 'Fresh Flow',
+      type: 'flowchart',
+      shapes: [
+        {
+          id: 'n1',
+          type: 'flowchart_start_end',
+          label: 'Begin',
+          x: 80,
+          y: 80,
+          width: 130,
+          height: 50,
+        },
+      ],
+      connectors: [],
+    };
+
+    fetchSpy.mockResolvedValueOnce(
+      Response.json({
+        candidates: [
+          {
+            content: {
+              parts: [{ text: JSON.stringify(freshPayload) }],
+            },
+          },
+        ],
+      }),
+    );
+
+    const service = new AiService();
+    await service.generateDiagram({
+      prompt: 'Create a fresh checkout flow',
+      mode: 'replace',
+      promptHistory: ['Old prompt'],
+      currentDiagram: {
+        name: 'Old Diagram',
+        type: 'flowchart',
+        shapes: [
+          {
+            id: 'old_node',
+            type: 'flowchart_process',
+            label: 'Old Node',
+            x: 100,
+            y: 100,
+            width: 140,
+            height: 70,
+          },
+        ],
+        connectors: [],
+      },
+    });
+
+    const sentInit = fetchSpy.mock.calls[0]?.[1];
+    const rawBody = typeof sentInit?.body === 'string' ? sentInit.body : '';
+    const sentBody = JSON.parse(rawBody) as {
+      contents: Array<{ parts: Array<{ text: string }> }>;
+    };
+    expect(sentBody.contents[0].parts[0].text).toBe(
+      'Create a fresh checkout flow',
+    );
+  });
 });

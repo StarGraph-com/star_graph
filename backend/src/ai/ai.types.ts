@@ -152,3 +152,52 @@ export interface GeneratedDiagram {
   shapes: DiagramShape[];
   connectors: DiagramConnector[];
 }
+
+export type AiGenerationMode = 'update' | 'replace';
+
+export interface CompactDiagramShape {
+  id: string;
+  type: ShapeType;
+  label: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  fill?: string;
+  stroke?: string;
+  attributes?: string[];
+  methods?: string[];
+  stereotype?: string;
+  erdAttributes?: ShapeAttribute[];
+  lifelineLength?: number;
+  fragmentType?: FragmentType;
+}
+
+export interface CompactDiagramConnector {
+  id: string;
+  fromShapeId: string;
+  fromPoint: AnchorPoint;
+  toShapeId: string;
+  toPoint: AnchorPoint;
+  style: LineStyle;
+  startArrow: ArrowType;
+  endArrow: ArrowType;
+  dashed: boolean;
+  label?: string;
+  startLabel?: string;
+  endLabel?: string;
+}
+
+export interface CompactDiagramSnapshot {
+  name: string;
+  type: DiagramType;
+  shapes: CompactDiagramShape[];
+  connectors: CompactDiagramConnector[];
+}
+
+export interface GenerateDiagramRequest {
+  prompt: string;
+  mode?: AiGenerationMode;
+  currentDiagram?: CompactDiagramSnapshot;
+  promptHistory?: string[];
+}

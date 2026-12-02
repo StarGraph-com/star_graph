@@ -10,6 +10,7 @@ import {
   DiagramType,
   FRAGMENT_TYPES,
   FragmentType,
+  GenerateDiagramRequest,
   GeneratedDiagram,
   LINE_STYLES,
   LineStyle,
@@ -506,4 +507,45 @@ export function validateAndNormalizeDiagram(raw: unknown): GeneratedDiagram {
     shapes,
     connectors,
   };
+}
+
+/**
+ * Expands the user prompt with session history and existing canvas layout
+ * when updating an existing diagram so untouched nodes stay anchored.
+ */
+export function buildDiagramUserPrompt(
+  request: GenerateDiagramRequest,
+): string {
+  if (
+    request.mode === 'replace' ||
+    !request.currentDiagram ||
+    request.currentDiagram.shapes.length === 0
+  ) {
+    return request.prompt;
+  }
+
+  const sections: string[] = [
+    'Update the existing StarGraph diagram while preserving its layout.',
+  ];
+
+  if (request.promptHistory && request.promptHistory.length > 0) {
+    const historyLines = request.promptHistory
+      .map((item, idx) => `${idx + 1}. ${item}`)
+      .join('\n');
+    sections.push(`Previous session prompts:\n${historyLines}`);
+  }
+
+  sections.push(
+    `Current diagram JSON:\n${JSON.stringify(request.currentDiagram)}`,
+  );
+  sections.push(`New user instruction:\n${request.prompt}`);
+  sections.push(`Layout preservation rules:
+- Keep existing shape "id" values unchanged for every node that remains in the diagram.
+- Keep existing (x, y, width, height) coordinates unchanged for all untouched nodes so the previous layout stays anchored.
+- Only add, modify, or remove the specific shapes and connectors requested by the new user instruction.
+- Place newly added shapes in open space near their connected nodes (at least 220px horizontal or 150px vertical spacing, with no overlaps against preserved nodes).
+- Keep existing connector "id" values and endpoints unchanged unless modified or connected to a removed node.
+- Return the complete updated diagram JSON conforming to the response schema.`);
+
+  return sections.join('\n\n');
 }
