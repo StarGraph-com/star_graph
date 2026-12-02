@@ -127,28 +127,32 @@ export default function DashboardPage() {
   return (
     <div className="min-h-screen bg-[#F5F2EB] text-[#141A17] font-sans flex flex-col">
       {/* Top Navbar */}
-      <header className="bg-[#FAF8F5] border-b border-[#E6E1D8] px-6 py-4 flex items-center justify-between">
-        <div className="flex items-center gap-3">
+      <header className="bg-[#FAF8F5] border-b border-[#E6E1D8] px-4 sm:px-6 py-4 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3 shrink-0">
           <div className="w-6 h-6 rounded-lg bg-indigo-600 flex items-center justify-center text-white shadow-xs">
             <Sparkles className="w-3.5 h-3.5" />
           </div>
           <span className="font-semibold text-lg tracking-tight text-slate-900">
             Star<span className="text-indigo-600">graph</span>
           </span>
-          <span className="text-xs px-2 py-0.5 rounded-md bg-[#6558E8]/10 text-[#6558E8] font-medium ml-2">
+          <span className="hidden sm:inline text-xs px-2 py-0.5 rounded-md bg-[#6558E8]/10 text-[#6558E8] font-medium ml-2">
             Workspace
           </span>
         </div>
 
-        <div className="flex items-center gap-4">
-          <p className="text-sm font-medium text-[#141A17]">
+        <div className="flex items-center gap-2 sm:gap-4 min-w-0">
+          <p
+            className="text-sm font-medium text-[#141A17] truncate min-w-0"
+            title={user.email ?? undefined}
+          >
             {user.email ?? "StarGraph account"}
           </p>
           <button
             onClick={handleLogout}
             disabled={loggingOut}
-            className="p-2 text-[#727974] hover:text-[#141A17] hover:bg-black/5 rounded-lg transition-colors"
+            className="p-2 shrink-0 text-[#727974] hover:text-[#141A17] hover:bg-black/5 rounded-lg transition-colors"
             title="Log out"
+            aria-label="Log out"
           >
             <LogOut className="w-4 h-4" />
           </button>
