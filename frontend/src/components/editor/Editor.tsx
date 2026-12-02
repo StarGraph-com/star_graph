@@ -277,35 +277,42 @@ export function Editor() {
             const savedTabsJson = localStorage.getItem(`stargraph_tabs_${currentProjId}`);
             const savedActiveTab = localStorage.getItem(`stargraph_active_${currentProjId}`);
 
-            const firstFile = nodes.find((n) => n.type === "diagram");
+            const diagramNodes = nodes.filter((n) => n.type === "diagram");
+            const toTab = (n: (typeof diagramNodes)[number]): TabItem => ({
+              id: n.id,
+              name: n.name,
+              diagramType: (n.diagram_type as DiagramType) || "flowchart",
+            });
             let initialTabList: TabItem[] = [];
 
             if (savedTabsJson) {
               try {
-                initialTabList = JSON.parse(savedTabsJson);
+                const saved: unknown = JSON.parse(savedTabsJson);
+                // Saved tabs can name diagrams that were deleted or renamed since, or the
+                // built-in demo tab (saved before the project finished loading). Keep only
+                // diagrams in this project, with their current names.
+                if (Array.isArray(saved)) {
+                  initialTabList = saved
+                    .map((t) => diagramNodes.find((n) => n.id === (t as Partial<TabItem>)?.id))
+                    .filter((n): n is (typeof diagramNodes)[number] => Boolean(n))
+                    .map(toTab);
+                }
               } catch {
                 initialTabList = [];
               }
             }
 
-            if (initialTabList.length === 0 && firstFile) {
-              initialTabList = [
-                {
-                  id: firstFile.id,
-                  name: firstFile.name,
-                  diagramType: (firstFile.diagram_type as DiagramType) || "flowchart",
-                },
-              ];
+            if (initialTabList.length === 0 && diagramNodes.length > 0) {
+              initialTabList = [toTab(diagramNodes[0])];
             }
 
-            if (initialTabList.length > 0) {
-              setOpenTabs(initialTabList);
-              const targetActive =
-                savedActiveTab && initialTabList.some((t) => t.id === savedActiveTab)
-                  ? savedActiveTab
-                  : initialTabList[0].id;
-              setActiveTabId(targetActive);
-            }
+            // An empty project opens with no tabs rather than the demo diagram.
+            setOpenTabs(initialTabList);
+            const targetActive =
+              savedActiveTab && initialTabList.some((t) => t.id === savedActiveTab)
+                ? savedActiveTab
+                : initialTabList[0]?.id ?? "";
+            setActiveTabId(targetActive);
           }
         }
       } catch (err: unknown) {

@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { DiagramType } from "./types";
 import { GitBranch, Box, Database, Network, Workflow, UserCheck, X } from "lucide-react";
+import { Portal } from "../ui/Portal";
 
 interface NewDiagramDialogProps {
   isOpen: boolean;
@@ -67,9 +68,12 @@ export function NewDiagramDialog({
     onClose();
   };
 
+  // Portaled: this dialog is opened from the explorer panel, whose stacking
+  // context would otherwise keep it under the other panels and the top bar.
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs">
-      <div className="w-[460px] bg-white rounded-xl shadow-2xl border border-slate-200 overflow-hidden">
+    <Portal>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4">
+      <div className="w-[460px] max-w-full max-h-full overflow-y-auto bg-white rounded-xl shadow-2xl border border-slate-200 overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200">
           <div>
@@ -146,5 +150,6 @@ export function NewDiagramDialog({
         </form>
       </div>
     </div>
+    </Portal>
   );
 }

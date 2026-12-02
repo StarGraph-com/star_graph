@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useLayoutEffect } from "react";
 import {
   Folder,
   FolderOpen,
@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import { DiagramType, FileItem, FolderItem, ProjectTree } from "./types";
 import { NewDiagramDialog } from "./NewDiagramDialog";
+import { Portal } from "../ui/Portal";
 
 interface ExplorerSidebarProps {
   projectTree: ProjectTree;
@@ -112,6 +113,18 @@ export function ExplorerSidebar({
     window.addEventListener("mousedown", handleClick);
     return () => window.removeEventListener("mousedown", handleClick);
   }, []);
+
+  // Keep the context menu inside the viewport when opened near the bottom or right edge
+  useLayoutEffect(() => {
+    const el = contextMenuRef.current;
+    if (!el || !contextMenu?.visible) return;
+    const margin = 8;
+    const rect = el.getBoundingClientRect();
+    const left = Math.max(margin, Math.min(contextMenu.x, window.innerWidth - rect.width - margin));
+    const top = Math.max(margin, Math.min(contextMenu.y, window.innerHeight - rect.height - margin));
+    el.style.left = `${left}px`;
+    el.style.top = `${top}px`;
+  }, [contextMenu]);
 
   const getDiagramIcon = (type: DiagramType) => {
     switch (type) {
@@ -355,8 +368,9 @@ export function ExplorerSidebar({
         className="absolute top-0 right-0 w-1 h-full cursor-col-resize hover:bg-indigo-400 transition-colors"
       />
 
-      {/* Right-click Context Menu */}
+      {/* Right-click Context Menu (portaled so the neighbouring panels can't cover it) */}
       {contextMenu?.visible && (
+        <Portal>
         <div
           ref={contextMenuRef}
           style={{ top: contextMenu.y, left: contextMenu.x }}
@@ -448,10 +462,12 @@ export function ExplorerSidebar({
             <span>Delete</span>
           </button>
         </div>
+        </Portal>
       )}
 
       {/* Delete Confirmation Modal */}
       {confirmDeleteItem && (
+        <Portal>
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4">
           <div className="w-full max-w-sm bg-white rounded-xl shadow-2xl border border-slate-200 p-5 space-y-4">
             <h3 className="text-sm font-semibold text-slate-900">
@@ -491,6 +507,7 @@ export function ExplorerSidebar({
             </div>
           </div>
         </div>
+        </Portal>
       )}
 
       {/* New Diagram Modal */}
