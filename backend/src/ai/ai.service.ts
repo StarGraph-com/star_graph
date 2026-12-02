@@ -15,10 +15,12 @@ import {
 import { GenerateDiagramRequest, GeneratedDiagram } from './ai.types';
 
 const DEFAULT_GEMINI_MODELS = [
-  'gemini-2.5-flash',
-  'gemini-2.5-flash-lite',
+  'gemini-3.5-flash',
+  'gemini-3.5-flash-lite',
 ] as const;
-const REQUEST_TIMEOUT_MS = 30_000;
+// Structured output on gemini-3.5-flash often takes 15-45s. Keep 2x this under the
+// Next.js proxy timeout (frontend/src/app/api/ai/generate-diagram/route.ts).
+const REQUEST_TIMEOUT_MS = 60_000;
 
 interface GeminiPart {
   text?: unknown;
@@ -87,11 +89,23 @@ export class AiService {
       : [...DEFAULT_GEMINI_MODELS];
 
     for (let i = 0; i < candidateModels.length; i++) {
-      const response = await this.requestModel(
-        candidateModels[i],
-        apiKey,
-        expandedPrompt,
-      );
+      let response: Response;
+      try {
+        response = await this.requestModel(
+          candidateModels[i],
+          apiKey,
+          expandedPrompt,
+        );
+      } catch (error) {
+        // A stalled primary model gets one try on the fallback before giving up.
+        if (
+          error instanceof GatewayTimeoutException &&
+          i < candidateModels.length - 1
+        ) {
+          continue;
+        }
+        throw error;
+      }
 
       if (response.ok) {
         const body = (await response
@@ -122,7 +136,8 @@ export class AiService {
       }
 
       const hasFallback = i < candidateModels.length - 1;
-      if (response.status >= 500 && hasFallback) {
+      // 5xx: overloaded. 404: model retired or not offered to this key.
+      if ((response.status >= 500 || response.status === 404) && hasFallback) {
         continue;
       }
 
