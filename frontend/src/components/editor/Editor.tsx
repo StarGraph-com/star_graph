@@ -203,6 +203,25 @@ export function Editor() {
   const [isLibraryCollapsed, setIsLibraryCollapsed] = useState(false);
   const [isFormatCollapsed, setIsFormatCollapsed] = useState(false);
 
+  // Responsive panels: collapse side panels as the window narrows so the canvas keeps
+  // usable space. Applied on load and whenever a breakpoint is crossed; in between,
+  // the user's own expand/collapse choices are left alone.
+  useEffect(() => {
+    const rules: Array<[string, (collapsed: boolean) => void]> = [
+      ["(max-width: 1279px)", setIsFormatCollapsed],
+      ["(max-width: 1023px)", setIsExplorerCollapsed],
+      ["(max-width: 767px)", setIsLibraryCollapsed],
+    ];
+    const cleanups = rules.map(([query, setCollapsed]) => {
+      const media = window.matchMedia(query);
+      setCollapsed(media.matches);
+      const onChange = (e: MediaQueryListEvent) => setCollapsed(e.matches);
+      media.addEventListener("change", onChange);
+      return () => media.removeEventListener("change", onChange);
+    });
+    return () => cleanups.forEach((cleanup) => cleanup());
+  }, []);
+
   // History per diagram
   const [history, setHistory] = useState<
     Record<string, { past: HistoryEntry[]; future: HistoryEntry[] }>
@@ -231,12 +250,16 @@ export function Editor() {
     }
   }, [loadingSession, user, router]);
 
-  // Load Project and File Tree
+  // Load Project and File Tree.
+  // Keyed on the user's id, not the object: Supabase emits auth events (token refresh,
+  // tab refocus) that create a new user object, and reloading would unmount the editor
+  // mid-edit (losing open panels and in-flight AI generations).
+  const userId = user?.id;
   useEffect(() => {
     let active = true;
 
     async function initProject() {
-      if (!user) return;
+      if (!userId) return;
       setProjectLoading(true);
 
       try {
@@ -316,14 +339,14 @@ export function Editor() {
       }
     }
 
-    if (user) {
+    if (userId) {
       initProject();
     }
 
     return () => {
       active = false;
     };
-  }, [user, projectParam, toast]);
+  }, [userId, projectParam, toast]);
 
   // Load Diagram Content when active tab changes
   useEffect(() => {
@@ -693,8 +716,8 @@ export function Editor() {
       let width = 140;
       let height = 70;
       let label = "New Shape";
-      let style = { ...defaultShapeStyle };
-      let textStyle = { ...defaultTextStyle };
+      const style = { ...defaultShapeStyle };
+      const textStyle = { ...defaultTextStyle };
 
       let attributes: string[] | undefined;
       let methods: string[] | undefined;

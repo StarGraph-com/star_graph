@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import { useToast } from "@/context/ToastContext";
@@ -47,25 +47,25 @@ export default function DashboardPage() {
   }, [loadingSession, user, router]);
 
   // Load real projects from database
-  const loadProjects = useCallback(async () => {
-    if (!user) return;
-    setLoadingProjects(true);
-    try {
-      const data = await apiFetchProjects();
-      setProjects(data);
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Failed to load projects";
-      toast.error("Database Error", msg);
-    } finally {
-      setLoadingProjects(false);
-    }
-  }, [user, toast]);
-
   useEffect(() => {
-    if (user) {
-      loadProjects();
-    }
-  }, [user, loadProjects]);
+    if (!user) return;
+    let active = true;
+    apiFetchProjects()
+      .then((data) => {
+        if (active) setProjects(data);
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        const msg = err instanceof Error ? err.message : "Failed to load projects";
+        toast.error("Database Error", msg);
+      })
+      .finally(() => {
+        if (active) setLoadingProjects(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [user, toast]);
 
   const handleLogout = async () => {
     setLoggingOut(true);

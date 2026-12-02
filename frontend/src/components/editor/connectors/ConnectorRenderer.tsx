@@ -34,8 +34,8 @@ export function ConnectorRenderer({
     connector.style
   );
 
-  const startMarker = getMarkerUrl(connector.startArrow, true);
-  const endMarker = getMarkerUrl(connector.endArrow, false);
+  const startMarker = getMarkerUrl(connector.startArrow);
+  const endMarker = getMarkerUrl(connector.endArrow);
 
   // Multiplicity label positioning
   const startLabelPos = {

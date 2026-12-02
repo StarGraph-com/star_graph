@@ -97,7 +97,7 @@ export function ConnectorMarkers() {
   );
 }
 
-export function getMarkerUrl(arrowType: string, isStart = false): string | undefined {
+export function getMarkerUrl(arrowType: string): string | undefined {
   if (!arrowType || arrowType === "none") return undefined;
   return `url(#marker-${arrowType})`;
 }
