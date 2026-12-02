@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { AlertCircle, Loader2, RotateCcw, Sparkles, X } from "lucide-react";
+import { AlertCircle, History, Loader2, RotateCcw, Sparkles, Trash2, X } from "lucide-react";
+import { AiGenerationMode } from "./aiSessionCache";
 
 const EXAMPLE_PROMPTS = [
   "Create a user authentication flow",
@@ -18,7 +19,12 @@ interface AiAssistantModalProps {
   isGenerating: boolean;
   error: string | null;
   onClearError: () => void;
-  onGenerate: (prompt: string) => Promise<void>;
+  hasExistingDiagram: boolean;
+  mode: AiGenerationMode;
+  onModeChange: (mode: AiGenerationMode) => void;
+  promptHistory: string[];
+  onResetSession: () => void;
+  onGenerate: (prompt: string, mode: AiGenerationMode) => Promise<void>;
 }
 
 function AiAssistantDialog({
@@ -28,6 +34,11 @@ function AiAssistantDialog({
   isGenerating,
   error,
   onClearError,
+  hasExistingDiagram,
+  mode,
+  onModeChange,
+  promptHistory,
+  onResetSession,
   onGenerate,
 }: Omit<AiAssistantModalProps, "isOpen">) {
   const [prompt, setPrompt] = useState(initialPrompt);
@@ -48,7 +59,7 @@ function AiAssistantDialog({
   const handleSubmit = async (e?: React.FormEvent) => {
     e?.preventDefault();
     if (!canSubmit) return;
-    await onGenerate(trimmedPrompt);
+    await onGenerate(trimmedPrompt, mode);
   };
 
   return (
@@ -80,7 +91,9 @@ function AiAssistantDialog({
                 AI Diagram Assistant
               </h2>
               <p className="text-[11px] text-slate-500">
-                Describe the diagram you want to generate. It opens as a preview draft before saving.
+                {hasExistingDiagram
+                  ? "Extend your current diagram while keeping its layout, or start fresh."
+                  : "Describe the diagram you want to generate. It opens as a preview draft before saving."}
               </p>
             </div>
           </div>
@@ -98,6 +111,69 @@ function AiAssistantDialog({
 
         {/* Form Body */}
         <form onSubmit={handleSubmit} className="p-5 space-y-4">
+          {hasExistingDiagram && (
+            <div className="grid grid-cols-2 gap-2 p-1 rounded-lg bg-slate-100 border border-slate-200">
+              <button
+                type="button"
+                disabled={isGenerating}
+                onClick={() => onModeChange("update")}
+                className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                  mode === "update"
+                    ? "bg-white text-indigo-700 shadow-2xs border border-indigo-200"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                Edit current diagram
+              </button>
+              <button
+                type="button"
+                disabled={isGenerating}
+                onClick={() => onModeChange("replace")}
+                className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                  mode === "replace"
+                    ? "bg-white text-indigo-700 shadow-2xs border border-indigo-200"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                Start fresh (replace)
+              </button>
+            </div>
+          )}
+
+          {promptHistory.length > 0 && (
+            <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-600">
+                  <History className="w-3.5 h-3.5 text-indigo-600" />
+                  <span>
+                    Session context ({promptHistory.length}{" "}
+                    {promptHistory.length === 1 ? "prompt" : "prompts"})
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  disabled={isGenerating}
+                  onClick={onResetSession}
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 hover:text-red-600 disabled:opacity-40 transition-colors"
+                >
+                  <Trash2 className="w-3 h-3" />
+                  <span>Reset context</span>
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {promptHistory.map((item, idx) => (
+                  <span
+                    key={`${idx}-${item}`}
+                    title={item}
+                    className="inline-block max-w-[220px] truncate rounded bg-white border border-slate-200 px-2 py-0.5 text-[11px] text-slate-600"
+                  >
+                    {idx + 1}. {item}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div>
             <label
               htmlFor="ai-diagram-prompt"
@@ -121,7 +197,11 @@ function AiAssistantDialog({
                   void handleSubmit();
                 }
               }}
-              placeholder="Describe the nodes, flow, entities, or architecture you want..."
+              placeholder={
+                hasExistingDiagram && mode === "update"
+                  ? "e.g. Add MFA verification after login, or connect a Redis cache..."
+                  : "Describe the nodes, flow, entities, or architecture you want..."
+              }
               className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 placeholder-slate-400 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 outline-none resize-none disabled:bg-slate-50 disabled:text-slate-500"
             />
             <div className="mt-1 flex items-center justify-between text-[11px] text-slate-400">
@@ -181,7 +261,11 @@ function AiAssistantDialog({
               {isGenerating && (
                 <>
                   <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-600" />
-                  <span>Generating diagram layout...</span>
+                  <span>
+                    {hasExistingDiagram && mode === "update"
+                      ? "Updating diagram while keeping layout..."
+                      : "Generating diagram layout..."}
+                  </span>
                 </>
               )}
             </div>
@@ -208,7 +292,13 @@ function AiAssistantDialog({
                 ) : (
                   <>
                     <Sparkles className="w-3.5 h-3.5" />
-                    <span>{isRegenerating ? "Regenerate" : "Generate Diagram"}</span>
+                    <span>
+                      {isRegenerating
+                        ? "Regenerate"
+                        : hasExistingDiagram && mode === "update"
+                          ? "Update Diagram"
+                          : "Generate Diagram"}
+                    </span>
                   </>
                 )}
               </button>

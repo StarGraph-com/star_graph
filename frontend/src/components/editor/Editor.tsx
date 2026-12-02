@@ -28,6 +28,15 @@ import { FileTabs, TabItem } from "./FileTabs";
 import { Canvas } from "./Canvas";
 import { FormatPanel } from "./FormatPanel";
 import { AiAssistantModal } from "./AiAssistantModal";
+import {
+  AiGenerationMode,
+  clearAiSessionCache,
+  computePreviewDiff,
+  loadAiSessionCache,
+  mergeAcceptedDiagram,
+  saveAiSessionCache,
+  toCompactDiagramSnapshot,
+} from "./aiSessionCache";
 import { useAuth } from "@/context/AuthContext";
 import { useToast } from "@/context/ToastContext";
 import {
@@ -55,6 +64,7 @@ interface HistoryEntry {
 interface AiPreviewState {
   diagramId: string;
   prompt: string;
+  mode: AiGenerationMode;
   diagram: {
     name: string;
     type: DiagramType;
@@ -209,6 +219,8 @@ export function Editor() {
   const [isAiGenerating, setIsAiGenerating] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
   const [aiPreview, setAiPreview] = useState<AiPreviewState | null>(null);
+  const [aiMode, setAiMode] = useState<AiGenerationMode>("update");
+  const [aiSessionVersion, setAiSessionVersion] = useState(0);
   const prePreviewViewportRef = useRef<{ panX: number; panY: number; zoom: number } | null>(null);
   const aiGeneratingRef = useRef(false);
 
@@ -404,10 +416,30 @@ export function Editor() {
     return aiPreview && aiPreview.diagramId === activeTabId ? aiPreview : null;
   }, [aiPreview, activeTabId]);
 
+  const currentSessionCache = useMemo(() => {
+    void aiSessionVersion;
+    return loadAiSessionCache(activeTabId);
+  }, [activeTabId, aiSessionVersion]);
+
+  const hasExistingContext = Boolean(
+    activeAiPreview || activeDiagram.shapes.length > 0 || currentSessionCache.lastSnapshot
+  );
+
   const displayedShapes = activeAiPreview ? activeAiPreview.diagram.shapes : activeDiagram.shapes;
   const displayedConnectors = activeAiPreview
     ? activeAiPreview.diagram.connectors
     : activeDiagram.connectors;
+
+  const previewDiff = useMemo(() => {
+    if (
+      !activeAiPreview ||
+      activeAiPreview.mode !== "update" ||
+      activeDiagram.shapes.length === 0
+    ) {
+      return null;
+    }
+    return computePreviewDiff(activeDiagram.shapes, activeAiPreview.diagram.shapes);
+  }, [activeAiPreview, activeDiagram.shapes]);
 
   // Debounced Auto-Save to Supabase after 1.5 seconds of inactivity
   const triggerAutoSave = useCallback(
@@ -1157,22 +1189,52 @@ export function Editor() {
 
   // AI Assistant Handlers
   const handleOpenAiAssistant = useCallback(() => {
+    setAiMode(hasExistingContext ? "update" : "replace");
     setAiError(null);
     setIsAiModalOpen(true);
-  }, []);
+  }, [hasExistingContext]);
+
+  const handleResetAiSession = useCallback(() => {
+    clearAiSessionCache(activeTabId);
+    setAiSessionVersion((v) => v + 1);
+    setAiMode(activeDiagram.shapes.length > 0 || activeAiPreview ? "update" : "replace");
+    toast.info("AI session context cleared");
+  }, [activeTabId, activeDiagram.shapes.length, activeAiPreview, toast]);
 
   const handleGenerateAiDiagram = useCallback(
-    async (prompt: string) => {
+    async (prompt: string, mode: AiGenerationMode) => {
       if (aiGeneratingRef.current) return;
       aiGeneratingRef.current = true;
       setIsAiGenerating(true);
       setAiError(null);
 
       try {
+        let currentDiagramPayload: ReturnType<typeof toCompactDiagramSnapshot> | undefined;
+        if (mode === "update") {
+          if (activeAiPreview) {
+            currentDiagramPayload = toCompactDiagramSnapshot(activeAiPreview.diagram);
+          } else if (activeDiagram.shapes.length > 0) {
+            currentDiagramPayload = toCompactDiagramSnapshot(activeDiagram);
+          } else if (currentSessionCache.lastSnapshot) {
+            currentDiagramPayload = currentSessionCache.lastSnapshot;
+          }
+        }
+
+        const effectiveMode: AiGenerationMode =
+          mode === "update" && currentDiagramPayload ? "update" : "replace";
+
         const response = await fetch("/api/ai/generate-diagram", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ prompt }),
+          body: JSON.stringify({
+            prompt,
+            mode: effectiveMode,
+            currentDiagram: currentDiagramPayload,
+            promptHistory:
+              effectiveMode === "update"
+                ? currentSessionCache.turns.map((t) => t.prompt)
+                : undefined,
+          }),
         });
 
         const payload = (await response.json().catch(() => null)) as {
@@ -1196,12 +1258,16 @@ export function Editor() {
         setAiPreview({
           diagramId: activeTabId,
           prompt,
+          mode: effectiveMode,
           diagram: payload.diagram,
         });
         setIsAiModalOpen(false);
         setSelectedShapeIds([]);
         setSelectedConnectorId(null);
-        handleUpdateViewport(computeFittedViewport(payload.diagram.shapes));
+
+        if (effectiveMode === "replace" || activeDiagram.shapes.length === 0) {
+          handleUpdateViewport(computeFittedViewport(payload.diagram.shapes));
+        }
       } catch {
         setAiError("Network error while generating diagram. Please try again.");
       } finally {
@@ -1209,38 +1275,21 @@ export function Editor() {
         setIsAiGenerating(false);
       }
     },
-    [activeDiagram.viewport, activeTabId, handleUpdateViewport]
+    [
+      activeAiPreview,
+      activeDiagram,
+      activeTabId,
+      currentSessionCache.lastSnapshot,
+      currentSessionCache.turns,
+      handleUpdateViewport,
+    ]
   );
 
   const handleAcceptAiPreview = useCallback(() => {
     if (!activeAiPreview) return;
 
-    const stamp = Date.now();
-    const idMap = new Map<string, string>();
-    const acceptedShapes: DiagramShape[] = activeAiPreview.diagram.shapes.map((shape, idx) => {
-      const newId = `shape_ai_${stamp}_${idx}`;
-      idMap.set(shape.id, newId);
-      return {
-        ...JSON.parse(JSON.stringify(shape)),
-        id: newId,
-        zIndex: idx + 1,
-      };
-    });
-
-    const acceptedConnectors: DiagramConnector[] = activeAiPreview.diagram.connectors.map(
-      (conn, idx) => ({
-        ...JSON.parse(JSON.stringify(conn)),
-        id: `conn_ai_${stamp}_${idx}`,
-        from: {
-          ...conn.from,
-          shapeId: idMap.get(conn.from.shapeId) || conn.from.shapeId,
-        },
-        to: {
-          ...conn.to,
-          shapeId: idMap.get(conn.to.shapeId) || conn.to.shapeId,
-        },
-      })
-    );
+    const { shapes: acceptedShapes, connectors: acceptedConnectors } =
+      mergeAcceptedDiagram(activeDiagram, activeAiPreview.diagram, activeAiPreview.mode);
 
     pushHistory(activeTabId, activeDiagram.shapes, activeDiagram.connectors);
 
@@ -1254,13 +1303,39 @@ export function Editor() {
       ...prev,
       [activeTabId]: updatedDiagram,
     }));
+
+    const priorTurns =
+      activeAiPreview.mode === "replace" ? [] : currentSessionCache.turns;
+    saveAiSessionCache(activeTabId, {
+      turns: [
+        ...priorTurns,
+        {
+          prompt: activeAiPreview.prompt,
+          diagramName: activeAiPreview.diagram.name,
+          shapeCount: acceptedShapes.length,
+          connectorCount: acceptedConnectors.length,
+          timestamp: Date.now(),
+        },
+      ].slice(-6),
+      lastSnapshot: toCompactDiagramSnapshot(updatedDiagram),
+    });
+    setAiSessionVersion((v) => v + 1);
+
     setAiPreview(null);
     prePreviewViewportRef.current = null;
     setSelectedShapeIds([]);
     setSelectedConnectorId(null);
     triggerAutoSave(updatedDiagram);
     toast.success("AI diagram applied to canvas");
-  }, [activeAiPreview, activeDiagram, activeTabId, pushHistory, toast, triggerAutoSave]);
+  }, [
+    activeAiPreview,
+    activeDiagram,
+    activeTabId,
+    currentSessionCache.turns,
+    pushHistory,
+    toast,
+    triggerAutoSave,
+  ]);
 
   const handleDiscardAiPreview = useCallback(() => {
     setAiPreview(null);
@@ -1271,9 +1346,10 @@ export function Editor() {
   }, [handleUpdateViewport]);
 
   const handleRegenerateAiPreview = useCallback(() => {
+    setAiMode(activeAiPreview?.mode || (hasExistingContext ? "update" : "replace"));
     setAiError(null);
     setIsAiModalOpen(true);
-  }, []);
+  }, [activeAiPreview?.mode, hasExistingContext]);
 
   // Fit To Screen
   const handleFitToScreen = useCallback(() => {
@@ -1685,7 +1761,10 @@ export function Editor() {
                       <span>AI Preview Draft</span>
                     </span>
                     <span className="text-xs text-slate-600">
-                      Not saved yet · {displayedShapes.length} shapes, {displayedConnectors.length} connectors
+                      Not saved yet ·{" "}
+                      {previewDiff
+                        ? `+${previewDiff.added} added · ${previewDiff.kept} kept · ${previewDiff.removed} removed`
+                        : `${displayedShapes.length} shapes, ${displayedConnectors.length} connectors`}
                     </span>
                   </div>
 
@@ -1778,6 +1857,11 @@ export function Editor() {
         isGenerating={isAiGenerating}
         error={aiError}
         onClearError={() => setAiError(null)}
+        hasExistingDiagram={hasExistingContext}
+        mode={aiMode}
+        onModeChange={setAiMode}
+        promptHistory={currentSessionCache.turns.map((t) => t.prompt)}
+        onResetSession={handleResetAiSession}
         onGenerate={handleGenerateAiDiagram}
       />
     </div>

@@ -23,15 +23,24 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const body = (await request.json().catch(() => null)) as {
-    prompt?: unknown;
-  } | null;
+  const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
   const prompt = typeof body?.prompt === "string" ? body.prompt.trim() : "";
   if (!prompt) {
     return json(
       { code: "INVALID_PROMPT", message: "Enter a prompt to generate a diagram." },
       400,
     );
+  }
+
+  const forwardBody: Record<string, unknown> = { prompt };
+  if (body?.mode === "update" || body?.mode === "replace") {
+    forwardBody.mode = body.mode;
+  }
+  if (body?.currentDiagram && typeof body.currentDiagram === "object") {
+    forwardBody.currentDiagram = body.currentDiagram;
+  }
+  if (Array.isArray(body?.promptHistory)) {
+    forwardBody.promptHistory = body.promptHistory;
   }
 
   const backend = (process.env.BACKEND_URL || "http://127.0.0.1:3001").replace(
@@ -44,7 +53,7 @@ export async function POST(request: NextRequest) {
     upstream = await fetch(`${backend}/ai/generate-diagram`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt }),
+      body: JSON.stringify(forwardBody),
       cache: "no-store",
       redirect: "error",
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
